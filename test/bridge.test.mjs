@@ -8,7 +8,6 @@ import { promisify } from 'node:util';
 
 import { serve } from '../vps/bootstrap.mjs';
 import { loadConfiguration } from '../vps/configuration.mjs';
-import { signGatewayRequest } from '../vps/gateway-auth.mjs';
 import { routeFreshGateway } from '../sites/worker/index.mjs';
 
 const exec = promisify(execFile);
@@ -74,11 +73,7 @@ async function fixture(t, { laterChange = false, uncertain = false } = {}) {
   const server = await serve({ ...loadConfiguration(configPath), port: 0 }, { transport });
   t.after(() => new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())));
   const local = `http://127.0.0.1:${server.address().port}/mcp`;
-  const signed = async (method, params) => signGatewayRequest({
-    url: audience + '/mcp', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-    trustedIdentity: { id: ownerId, email: ownerEmail }, key,
-  });
-  const rpc = async (method, params) => {
+  const rpc = async (method, params, { replay = false } = {}) => {
     const request = new Request(manifest.origin + '/mcp', {
       method: 'POST',
       headers: {
@@ -88,22 +83,25 @@ async function fixture(t, { laterChange = false, uncertain = false } = {}) {
       },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
     });
+    let envelope;
     const response = await routeFreshGateway(request, {
       TELEGRAM_GATEWAY_OWNER_ID: ownerId,
       BRIDGE_OWNER_EMAIL: ownerEmail,
       TELEGRAM_GATEWAY_URL: audience + '/mcp',
       TELEGRAM_GATEWAY_KEY: key.toString('base64url'),
-    }, async signedRequest => fetch(local, {
-      method: 'POST', headers: signedRequest.headers, body: await signedRequest.arrayBuffer(),
-    }));
+    }, async signedRequest => {
+      envelope = { method: 'POST', headers: signedRequest.headers, body: await signedRequest.arrayBuffer() };
+      return fetch(local, envelope);
+    });
     assert.equal(response.status, 200);
+    if (replay) assert.equal((await fetch(local, envelope)).status, 403);
     return response.json();
   };
   const call = async (name, args = {}) => {
     const response = await rpc('tools/call', { name, arguments: args });
     return response.error ?? { ...JSON.parse(response.result.content[0].text), isError: response.result.isError };
   };
-  return { local, call, rpc, calls, signed };
+  return { local, call, rpc, calls };
 }
 
 async function receive(f) {
@@ -133,12 +131,8 @@ test('fresh SQLite, authenticated MCP discovery, opt-in receiving, approved repl
   const unsigned = await fetch(f.local, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
   assert.equal(unsigned.status, 403);
 
-  const signedRequest = await f.signed('tools/list');
-  const bytes = await signedRequest.arrayBuffer();
-  const makeRequest = () => fetch(f.local, { method: 'POST', headers: signedRequest.headers, body: bytes });
-  const catalogue = await (await makeRequest()).json();
+  const catalogue = await f.rpc('tools/list', undefined, { replay: true });
   assert(catalogue.result.tools.some(tool => tool.name === 'send_telegram_reply'));
-  assert.equal((await makeRequest()).status, 403);
 
   const inboxSeq = await receive(f);
   const target = await f.call('read_telegram_reply_target', { inboxSeq });

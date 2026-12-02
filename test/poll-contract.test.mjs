@@ -1,16 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {syncTelegram} from '../lib/poll-telegram.mjs';
+import {syncTelegramForOwner} from '../lib/poll-telegram.mjs';
 import {b64,seal} from '../lib/vault.mjs';
-const master=b64(new Uint8Array(32).fill(9)),user='owner',config={master,ownerEmail:'owner@example.test'};
-const request=()=>new Request('https://fixture.invalid/mcp',{headers:{'oai-authenticated-user-id':user,'oai-authenticated-user-email':config.ownerEmail}});
+const master=b64(new Uint8Array(32).fill(9)),user='owner',config={master};
 const unpack=r=>JSON.parse(r.content[0].text);
 async function fixture(pages){
  const credential=await seal(master,user,'123456789:FAKE_OFFLINE_TOKEN_0000000000');
  const f={time:100000,cursor:null,records:[],calls:[],lastBatchCount:null,release:null,leased:false};
  f.polls={acquire:async()=>{if(f.leased)return null;f.leased=true;return {fence:1,cursor:f.cursor,leaseUntil:160000};},commit:async(_u,_f,_n,records,next,batchSize)=>{f.records.push(...records);f.cursor=next??f.cursor;f.lastBatchCount=batchSize;return true;},release:async(_u,_f,success,pause)=>{f.release={success,pause};return true;}};
  f.transport=async(url,options)=>{const method=url.split('/').at(-1),body=JSON.parse(options.body);f.calls.push({method,body});if(method==='getWebhookInfo')return Response.json({ok:true,result:{url:''}});assert.equal(body.offset,f.cursor??undefined,'offset must reflect a previously durable commit');const page=pages.shift();if(page instanceof Error)throw page;return Response.json({ok:true,result:page});};
- f.run=async()=>unpack(await syncTelegram(request(),config,{get:async()=>credential},f.polls,f.transport,()=>f.time));return f;
+ f.run=async()=>unpack(await syncTelegramForOwner(user,config,{get:async()=>credential},f.polls,f.transport,()=>f.time));return f;
 }
 const batch=(start,count)=>Array.from({length:count},(_,i)=>({update_id:start+i,business_message:{text:'fixture'}}));
 test('nonempty short page is durably stored then a real empty page proves drained',async()=>{const f=await fixture([batch(1,1),[]]);assert.deepEqual(await f.run(),{state:'stored',receivedCount:1,backlogPossible:false});assert.equal(f.calls.length,3);assert.equal(f.lastBatchCount,0);assert.equal(f.cursor,2);assert.equal(f.records.length,1);});
