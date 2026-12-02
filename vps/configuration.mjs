@@ -5,7 +5,7 @@ import { isIP } from 'node:net';
 // Explicit invocation only: no environment lookup, file read or secret generation
 // occurs at module import. Returned bytes are sensitive; callers must not log them.
 const rootFields = ['ownerId', 'ownerEmail', 'audience', 'origin', 'databasePath', 'credentials', 'listenHost', 'port', 'activated', 'mcpPath', 'transportMode', 'telegram'];
-const requiredFields = ['ownerId', 'ownerEmail', 'audience', 'origin', 'databasePath', 'credentials'];
+const requiredFields = ['ownerId', 'ownerEmail', 'audience', 'databasePath', 'credentials'];
 const credentialFields = ['master', 'gatewayKey', 'tlsKey', 'tlsCert'];
 const fail = () => { throw Error('invalid_local_configuration'); };
 function object(value) { return value !== null && typeof value === 'object' && !Array.isArray(value); }
@@ -28,26 +28,38 @@ function privateRegular(stat) {
   // Require owner-readable 0400/0600, no executable/group/other permission bits.
   if (!stat.isFile() || ![0o400, 0o600].includes(stat.mode & 0o7777) || (typeof process.geteuid === 'function' && stat.uid !== process.geteuid())) fail();
 }
-function readProtected(filename, maximum) {
+export function readProtected(filename, maximum) {
   path(filename); noSymlinkParents(filename);
-  let fd;
+  // Keep FIFOs from blocking before fstat can reject them.
+  const fd = openSync(filename, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  let buffer;
   try {
-    // O_NONBLOCK ensures a malicious FIFO cannot stall before fstat rejects it.
-    fd = openSync(filename, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    const before = fstatSync(fd); privateRegular(before);
-    if (before.size <= 0 || before.size > maximum) fail();
-    const buffer = Buffer.alloc(maximum + 1);
-    let total = 0;
-    while (total < buffer.length) {
-      const n = readSync(fd, buffer, total, buffer.length - total, null);
-      if (n === 0) break;
-      total += n;
+    try {
+      const before = fstatSync(fd);
+      privateRegular(before);
+      if (before.size <= 0 || before.size > maximum) fail();
+      buffer = Buffer.alloc(before.size + 1);
+      let total = 0;
+      while (total < buffer.length) {
+        const n = readSync(fd, buffer, total, buffer.length - total, null);
+        if (n === 0) break;
+        total += n;
+      }
+      const after = fstatSync(fd);
+      const byPath = lstatSync(filename);
+      privateRegular(after);
+      privateRegular(byPath);
+      if (total !== before.size || after.size !== before.size || after.mtimeMs !== before.mtimeMs ||
+        after.ctimeMs !== before.ctimeMs || byPath.ino !== before.ino || byPath.dev !== before.dev ||
+        byPath.mtimeMs !== after.mtimeMs || byPath.ctimeMs !== after.ctimeMs) fail();
+      return buffer.subarray(0, total);
+    } finally {
+      closeSync(fd);
     }
-    const after = fstatSync(fd), byPath = lstatSync(filename);
-    privateRegular(after);
-    if (total > maximum || total !== before.size || after.size !== before.size || after.mtimeMs !== before.mtimeMs || byPath.isSymbolicLink() || byPath.ino !== before.ino || byPath.dev !== before.dev) fail();
-    return buffer.subarray(0, total);
-  } finally { if (fd !== undefined) closeSync(fd); }
+  } catch (error) {
+    buffer?.fill(0);
+    throw error;
+  }
 }
 function origin(value, sites = false) {
   if (typeof value !== 'string' || value.length > 2048) fail();
@@ -77,7 +89,8 @@ export function loadConfiguration(manifestPath) {
     if (!object(manifest) || Object.keys(manifest).some(k => !rootFields.includes(k)) || requiredFields.some(k => !Object.hasOwn(manifest, k))) fail();
     if (typeof manifest.ownerId !== 'string' || !/^[\x21-\x7e]{1,256}$/.test(manifest.ownerId)) fail();
     if (typeof manifest.ownerEmail !== 'string' || manifest.ownerEmail.length > 254 || !/^[^\s@\x00-\x20\x7f-\uffff]+@[^\s@\x00-\x20\x7f-\uffff]+\.[^\s@\x00-\x20\x7f-\uffff]+$/.test(manifest.ownerEmail)) fail();
-    const audience = origin(manifest.audience), sitesOrigin = origin(manifest.origin, true);
+    const audience = origin(manifest.audience);
+    if (Object.hasOwn(manifest, 'origin')) origin(manifest.origin, true);
     const mcpPath=manifest.mcpPath??'/mcp';
     if(!['/mcp','/dot-business/mcp'].includes(mcpPath)||manifest.mcpPath===null)fail();
     const transportMode = manifest.transportMode ?? 'https';
@@ -109,7 +122,7 @@ export function loadConfiguration(manifestPath) {
       tls = { key: Buffer.from(tlsKey), cert: Buffer.from(tlsCert) };
     }
     return {
-      runtimeConfig: Object.freeze({ master, ownerEmail: manifest.ownerEmail, origin: sitesOrigin, telegram: telegramSettings(manifest.telegram) }),
+      runtimeConfig: Object.freeze({ master, ownerEmail: manifest.ownerEmail, telegram: telegramSettings(manifest.telegram) }),
       authentication: { key: new Uint8Array(gatewayKey), audience, ownerId: manifest.ownerId, ownerEmail: manifest.ownerEmail, mcpPath },
       tls, transportMode,
       databasePath, listenHost, port, activated,

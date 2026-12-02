@@ -51,7 +51,7 @@ sudo install -m 0600 -o telegram-bridge -g telegram-bridge \
   deploy/configuration.example.json /etc/telegram-business-bridge/configuration.json
 ```
 
-Edit `/etc/telegram-business-bridge/configuration.json`. Use the `ownerId` returned by the Site, the same `ownerEmail`, and the exact private Site HTTPS origin as `origin`. Set `audience` to the public HTTPS origin of the VPS reverse proxy. Enter both origins without a trailing slash or path. Use the same endpoint path in `mcpPath` and in the reverse proxy.
+Edit `/etc/telegram-business-bridge/configuration.json`. Use the `ownerId` returned by the Site and the same `ownerEmail`. Set `audience` to the public HTTPS origin of the VPS reverse proxy, without a trailing slash or path. Use the same endpoint path in `mcpPath` and in the reverse proxy.
 
 Complete the `telegram` fields if you plan to send replies. Set `ownerUserId` to the Telegram Business owner's numeric user ID, `connectionId` to the ID issued by Telegram, and `replyChatIds` to the numeric chats in scope. If you need to collect these IDs, omit `telegram` for a read-only installation and inspect the relevant `business_connection` and `business_message` updates in the private Dot. Add the policy and restart the VPS service when you have the IDs.
 

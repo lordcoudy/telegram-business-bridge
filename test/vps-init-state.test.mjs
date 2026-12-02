@@ -29,7 +29,7 @@ async function fixture(t, { activated = false } = {}) {
   await write(tokenPath, `${token}\r\n`);
   await write(manifestPath, JSON.stringify({
     ownerId, ownerEmail: 'owner@example.test', audience: 'https://bridge.example.test',
-    origin: 'https://fixture.chatgpt.site', databasePath, credentials, activated,
+    databasePath, credentials, activated,
     transportMode: 'loopback-http',
   }));
   const init = (...args) => command(process.execPath, [initializer, manifestPath, ...args]);

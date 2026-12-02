@@ -24,11 +24,16 @@ test('explicit loader returns inactive bounded configuration without creating da
     f.save(); const result = loadConfiguration(f.file);
     assert.equal(result.activated, false); assert.equal(result.listenHost, '127.0.0.1'); assert.equal(result.port, 8443);
     assert.equal(result.runtimeConfig.master, Buffer.alloc(32, 3).toString('base64url'));
-    assert.equal(result.runtimeConfig.origin, f.manifest.origin); assert.equal(result.authentication.ownerId, f.manifest.ownerId);
+    assert.equal(Object.hasOwn(result.runtimeConfig, 'origin'), false);
+    assert.equal(result.authentication.ownerId, f.manifest.ownerId);
     assert.deepEqual(result.authentication.key, new Uint8Array(32).fill(7));
     assert(Buffer.isBuffer(result.tls.key)); assert(Buffer.isBuffer(result.tls.cert));
     assert.equal(existsSync(f.manifest.databasePath), false);
-    f.save({ ...f.manifest, activated: true, port: 9443, listenHost: '::1' });
+    const manifest = { ...f.manifest };
+    delete manifest.origin;
+    f.save(manifest);
+    assert.deepEqual(loadConfiguration(f.file), result);
+    f.save({ ...manifest, activated: true, port: 9443, listenHost: '::1' });
     assert.equal(loadConfiguration(f.file).activated, true);
   } finally { f.close(); }
 });
@@ -36,8 +41,8 @@ test('explicit loader returns inactive bounded configuration without creating da
 test('unknown or missing fields, nonboolean activation, null defaults and malformed URL are rejected', () => {
   const f = fixture(); try {
     const patches = [{ unknown: 'no' }, { activated: 'false' }, { activated: 1 }, { activated: null }, { port: 443 }, { port: 65536 }, { port: 8443.1 }, { port: '8443' }, { port: null }, { listenHost: 'localhost' }, { listenHost: null }, { ownerId: 'bad\nowner' }, { ownerEmail: 'owner@test\r\n' }, { audience: 'http://vps.example.test' }, { audience: 'https://vps.example.test/mcp' }, { audience: 'https://vps.example.test/' }, { audience: 'https://vps.example.test?secret=x' }, { audience: 'https://user:pass@vps.example.test' }, { origin: 'https://not-sites.example.test' }, { databasePath: 'relative.sqlite' }, { databasePath: f.credentials.master }, { credentials: { ...f.credentials, extra: '/tmp/no' } }];
-    for (const patch of patches) { f.save({ ...f.manifest, ...patch }); rejected(f.file); }
-    for (const key of ['ownerId', 'ownerEmail', 'audience', 'origin', 'databasePath', 'credentials']) { const m = { ...f.manifest }; delete m[key]; f.save(m); rejected(f.file); }
+    for (const patch of [...patches, { origin: null }]) { f.save({ ...f.manifest, ...patch }); rejected(f.file); }
+    for (const key of ['ownerId', 'ownerEmail', 'audience', 'databasePath', 'credentials']) { const m = { ...f.manifest }; delete m[key]; f.save(m); rejected(f.file); }
   } finally { f.close(); }
 });
 

@@ -1,46 +1,23 @@
-import { constants } from 'node:fs';
 import { link, lstat, mkdtemp, open, rm } from 'node:fs/promises';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { isToken, seal } from '../lib/vault.mjs';
-import { loadConfiguration } from './configuration.mjs';
+import { loadConfiguration, readProtected } from './configuration.mjs';
 import { makeVpsRuntime } from './runtime.mjs';
 import { openSqlite } from './sqlite.mjs';
 
 const migrationDirectory = fileURLToPath(new URL('../drizzle/', import.meta.url));
 const tokenFileMaxBytes = 258;
 
-async function readBotToken(filename) {
-  if (!isAbsolute(filename) || resolve(filename) !== filename) throw Error('invalid_token_path');
-  const uid = process.geteuid?.();
-  for (let parent = dirname(filename); ; parent = dirname(parent)) {
-    const info = await lstat(parent);
-    if (!info.isDirectory() || (info.uid !== uid && info.uid !== 0) ||
-      ((info.mode & 0o022) && !(info.uid === 0 && (info.mode & 0o1000)))) {
-      throw Error('invalid_token_directory');
-    }
-    if (dirname(parent) === parent) break;
-  }
-
-  const file = await open(filename, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  const buffer = Buffer.alloc(tokenFileMaxBytes + 1);
+function readBotToken(filename) {
+  const buffer = readProtected(filename, tokenFileMaxBytes);
   try {
-    const info = await file.stat();
-    if (!info.isFile() || ![0o400, 0o600].includes(info.mode & 0o7777) ||
-      info.uid !== uid || info.size === 0 || info.size > tokenFileMaxBytes) {
-      throw Error('invalid_token_file');
-    }
-    const { bytesRead } = await file.read(buffer, 0, buffer.length, 0);
-    const after = await file.stat();
-    if (bytesRead !== info.size || after.size !== info.size || after.ctimeMs !== info.ctimeMs ||
-      after.mtimeMs !== info.mtimeMs) throw Error('token_file_changed');
-    const token = new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(0, bytesRead)).replace(/\r?\n$/, '');
+    const token = new TextDecoder('utf-8', { fatal: true }).decode(buffer).replace(/\r?\n$/, '');
     if (!isToken(token)) throw Error('invalid_token_format');
     return token;
   } finally {
     buffer.fill(0);
-    await file.close();
   }
 }
 
@@ -60,7 +37,7 @@ async function initializeState(configuration, tokenPath) {
   if (configuration.activated !== false) throw Error('inactive_configuration_required');
   const { databasePath, runtimeConfig, authentication: { ownerId } } = configuration;
   await requireUnusedDatabasePath(databasePath);
-  const record = tokenPath === undefined ? null : await seal(runtimeConfig.master, ownerId, await readBotToken(tokenPath));
+  const record = tokenPath === undefined ? null : await seal(runtimeConfig.master, ownerId, readBotToken(tokenPath));
 
   // Keep every SQLite file private until the complete database is ready.
   const stage = await mkdtemp(join(dirname(databasePath), '.telegram-init-'));
