@@ -1,0 +1,21 @@
+[Unit]
+Description=Telegram Business bridge
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=telegram-bridge
+Group=telegram-bridge
+WorkingDirectory=/opt/telegram-business-bridge
+ExecStart=/usr/bin/node /opt/telegram-business-bridge/vps/bootstrap.mjs serve /etc/telegram-business-bridge/configuration.json
+Restart=on-failure
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/telegram-business-bridge
+
+[Install]
+WantedBy=multi-user.target

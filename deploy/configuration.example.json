@@ -1,0 +1,21 @@
+{
+  "ownerId": "replace-with-sites-owner-id",
+  "ownerEmail": "owner@example.com",
+  "audience": "https://bridge.example.com",
+  "origin": "https://your-private-site.chatgpt.site",
+  "databasePath": "/var/lib/telegram-business-bridge/telegram.sqlite",
+  "credentials": {
+    "master": "/etc/telegram-business-bridge/storage.key",
+    "gatewayKey": "/etc/telegram-business-bridge/gateway.key"
+  },
+  "listenHost": "127.0.0.1",
+  "port": 8790,
+  "activated": false,
+  "mcpPath": "/mcp",
+  "transportMode": "loopback-http",
+  "telegram": {
+    "ownerUserId": 123456,
+    "connectionId": "replace-with-business-connection-id",
+    "replyChatIds": [234567]
+  }
+}
